@@ -1,0 +1,30 @@
+{
+  "name": "memla",
+  "version": "0.1.0",
+  "description": "Agent-managed SQLite memory layer with vector search and graph relations",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./mcp": "./dist/mcp.js"
+  },
+  "bin": {
+    "memla": "./dist/mcp.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "node --watch dist/mcp.js",
+    "start": "node dist/mcp.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "better-sqlite3": "^9.4.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.8",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.4.0"
+  },
+  "keywords": ["mcp", "memory", "agent", "sqlite", "vector", "graph"],
+  "license": "MIT"
+}
