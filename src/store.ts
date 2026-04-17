@@ -66,6 +66,7 @@ export class DataStore {
         description TEXT DEFAULT '',
         schema_json TEXT NOT NULL,
         constraints_json TEXT DEFAULT '[]',
+        embed_columns_json TEXT DEFAULT '[]',
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now'))
       );
@@ -104,6 +105,13 @@ export class DataStore {
       CREATE INDEX IF NOT EXISTS idx_relations_to ON _relations (to_table, to_id);
       CREATE INDEX IF NOT EXISTS idx_relations_label ON _relations (label);
     `)
+
+    // Migrate: add embed_columns_json if not present (for existing DBs)
+    try {
+      this.db.exec(`ALTER TABLE _tables ADD COLUMN embed_columns_json TEXT DEFAULT '[]'`)
+    } catch {
+      // Column already exists — OK
+    }
   }
 
   hasAccess(tableName: string, required: RequiredAccess): boolean {
@@ -728,6 +736,59 @@ export class DataStore {
     }
 
     return lines.join('\n')
+  }
+
+  // ── Auto-embed configuration ───────────────────────────────────────────────
+
+  setEmbedColumns(args: Record<string, unknown>): string {
+    const table = this.requiredString(args.table, 'table')
+    const columns = Array.isArray(args.columns) ? (args.columns as string[]) : []
+
+    this.ensureAccessible(table, 'owner')
+
+    for (const col of columns) {
+      this.validateIdentifier(col, 'column')
+    }
+
+    this.db
+      .prepare(`UPDATE _tables SET embed_columns_json = ?, updated_at = datetime('now') WHERE name = ?`)
+      .run(JSON.stringify(columns), table)
+
+    return columns.length > 0
+      ? `Auto-embed enabled for '${table}' on columns: ${columns.join(', ')}.`
+      : `Auto-embed disabled for '${table}'.`
+  }
+
+  /** Returns all tables that have at least one auto-embed column configured. */
+  getTablesWithEmbedColumns(): Array<{ name: string; embedColumns: string[] }> {
+    const rows = this.db.prepare(`SELECT name, embed_columns_json FROM _tables WHERE embed_columns_json != '[]'`).all() as Array<{
+      name: string
+      embed_columns_json: string
+    }>
+
+    return rows.flatMap((row) => {
+      try {
+        const cols = JSON.parse(row.embed_columns_json)
+        if (Array.isArray(cols) && cols.length > 0) {
+          return [{ name: row.name, embedColumns: cols as string[] }]
+        }
+      } catch { /* ignore */ }
+      return []
+    })
+  }
+
+  /** Returns row IDs in `table` that don't have an embedding for `column` yet. */
+  getRowsWithoutEmbeddings(table: string, column: string): number[] {
+    const rows = this.db.prepare(`
+      SELECT t.id
+      FROM "${table}" t
+      LEFT JOIN _embeddings e
+        ON e.table_name = ? AND e.row_id = t.id AND e.column_name = ?
+      WHERE e.row_id IS NULL
+      ORDER BY t.id ASC
+    `).all(table, column) as Array<{ id: number }>
+
+    return rows.map((r) => r.id)
   }
 
   close(): void {

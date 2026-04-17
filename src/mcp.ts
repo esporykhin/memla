@@ -78,15 +78,16 @@ Actions:
   sql          — run raw SELECT for complex queries (JOINs, aggregations)
   embed_row    — generate and store vector embedding for a row's text field (requires Ollama)
   search       — semantic similarity search using embeddings (requires embed_row first)
-  relate       — create a directed graph relation between two rows
-  unrelate     — delete a relation by id
-  related      — get all relations for a row (in/out/both directions)`,
+  relate            — create a directed graph relation between two rows
+  unrelate          — delete a relation by id
+  related           — get all relations for a row (in/out/both directions)
+  set_embed_columns — configure which columns are auto-embedded by the daemon (owner only)`,
   inputSchema: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        enum: ['create_table', 'insert', 'upsert', 'update', 'delete', 'list', 'get', 'count', 'schema', 'alter_table', 'drop_table', 'grant', 'transfer', 'sql', 'embed_row', 'search', 'relate', 'unrelate', 'related'],
+        enum: ['create_table', 'insert', 'upsert', 'update', 'delete', 'list', 'get', 'count', 'schema', 'alter_table', 'drop_table', 'grant', 'transfer', 'sql', 'embed_row', 'search', 'relate', 'unrelate', 'related', 'set_embed_columns'],
         description: 'Action to perform',
       },
       table: { type: 'string', description: 'Table name' },
@@ -142,6 +143,7 @@ Actions:
       label: { type: 'string', description: 'Relation label (relate, related)' },
       rel_data: { type: 'object', description: 'Extra metadata on the relation (relate)' },
       direction: { type: 'string', enum: ['in', 'out', 'both'], description: 'Relation direction (related, default: both)' },
+      embed_columns: { type: 'array', items: { type: 'string' }, description: 'Column names to auto-embed (set_embed_columns). Empty array = disable.' },
     },
     required: ['action'],
   },
@@ -149,9 +151,65 @@ Actions:
 
 // ── MCP server ────────────────────────────────────────────────────────────────
 
+const INSTRUCTIONS = `# memla — agent memory
+
+You have access to a persistent, structured memory system via the \`memla\` tool.
+Use it to store and retrieve information across sessions.
+
+## When to write
+
+- New facts learned about the user, their projects, preferences, or decisions
+- Decisions made and their reasoning
+- Solutions to recurring problems
+- Entities mentioned: people, projects, services, tools
+- Relations between entities
+
+## When to read
+
+- At the start of a session, run \`memla({ action: "schema" })\` to discover existing tables
+- Before making a recommendation, search for relevant context
+- When the user references something from a past session
+
+## Core patterns
+
+\`\`\`
+// Check what tables exist
+memla({ action: "schema" })
+
+// Create a table for a new entity type
+memla({ action: "create_table", table: "projects", description: "User projects", columns: [
+  { name: "name", type: "text", not_null: true, unique: true },
+  { name: "description", type: "text" },
+  { name: "stack", type: "json" },
+  { name: "status", type: "text" }
+]})
+
+// Store a fact
+memla({ action: "upsert", table: "projects", data: { name: "loocl", status: "active" }, match_on: ["name"] })
+
+// Link entities (graph)
+memla({ action: "relate", from_table: "projects", from_id: 1, to_table: "people", to_id: 5, label: "owned_by" })
+
+// Semantic search
+memla({ action: "search", table: "decisions", query: "auth approach", limit: 5 })
+\`\`\`
+
+## Namespace
+
+Your namespace is \`${namespace}\`. Each table you create is owned by you.
+Use \`grant\` to share tables with other agents.
+
+## Rules
+
+- Always use \`upsert\` (not \`insert\`) for entities that may already exist
+- Store decisions with \`reasoning\` column, not just the outcome
+- After significant work, persist key facts before the session ends
+- Prefer semantic search over exact filters for recall
+`
+
 const server = new Server(
   { name: 'memla', version: '0.1.0' },
-  { capabilities: { tools: {} } },
+  { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
 )
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -189,6 +247,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case 'relate': result = store.relate(args); break
       case 'unrelate': result = store.unrelate(args); break
       case 'related': result = store.related(args); break
+      case 'set_embed_columns': result = store.setEmbedColumns({ table: args.table, columns: args.embed_columns }); break
       default: result = `Unknown action: ${action}`
     }
 

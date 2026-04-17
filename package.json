@@ -6,10 +6,12 @@
   "main": "./dist/index.js",
   "exports": {
     ".": "./dist/index.js",
-    "./mcp": "./dist/mcp.js"
+    "./mcp": "./dist/mcp.js",
+    "./daemon": "./dist/daemon.js"
   },
   "bin": {
-    "memla": "./dist/mcp.js"
+    "memla": "./dist/mcp.js",
+    "memla-daemon": "./dist/daemon.js"
   },
   "scripts": {
     "build": "tsc",
