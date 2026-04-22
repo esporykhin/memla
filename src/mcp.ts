@@ -6,10 +6,18 @@
  *   node dist/mcp.js [--db /path/to/memla.db] [--namespace agent-name]
  *
  * Environment:
- *   MEMLA_DB        - path to SQLite file (default: ~/.memla/memla.db)
- *   MEMLA_NAMESPACE - namespace for this agent (default: memla)
- *   MEMLA_OLLAMA    - Ollama base URL for embeddings (default: http://localhost:11434)
- *   MEMLA_EMBED_MODEL - embedding model (default: nomic-embed-text)
+ *   MEMLA_DB              - path to SQLite file (default: ~/.memla/memla.db)
+ *   MEMLA_NAMESPACE       - namespace for this agent (default: memla)
+ *
+ *   Embedding providers (pick one):
+ *   MEMLA_OPENROUTER_KEY  - OpenRouter API key (recommended, uses openai/text-embedding-3-small)
+ *   MEMLA_OPENAI_KEY      - OpenAI API key (uses text-embedding-3-small)
+ *   MEMLA_OLLAMA          - Ollama base URL for local embeddings (default: http://localhost:11434)
+ *
+ *   MEMLA_EMBED_MODEL     - override embedding model
+ *                           OpenRouter default: openai/text-embedding-3-small
+ *                           OpenAI default:     text-embedding-3-small
+ *                           Ollama default:     nomic-embed-text
  */
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
@@ -32,27 +40,65 @@ const getArg = (flag: string) => {
 
 const dbPath = getArg('--db') ?? process.env.MEMLA_DB ?? join(homedir(), '.memla', 'memla.db')
 const namespace = getArg('--namespace') ?? process.env.MEMLA_NAMESPACE ?? 'memla'
-const ollamaUrl = process.env.MEMLA_OLLAMA ?? 'http://localhost:11434'
-const embedModel = process.env.MEMLA_EMBED_MODEL ?? 'nomic-embed-text'
 
-// ── Ollama embedding provider ─────────────────────────────────────────────────
+// ── Embedding providers ───────────────────────────────────────────────────────
 
-const ollamaProvider: EmbeddingProvider = {
-  async embed(text: string): Promise<number[]> {
-    const res = await fetch(`${ollamaUrl}/api/embeddings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: embedModel, prompt: text }),
-    })
-    if (!res.ok) throw new Error(`Ollama error: ${res.status} ${await res.text()}`)
-    const json = await res.json() as { embedding: number[] }
-    return json.embedding
-  },
+function makeOpenAICompatibleProvider(baseUrl: string, apiKey: string, model: string): EmbeddingProvider {
+  return {
+    async embed(text: string): Promise<number[]> {
+      const res = await fetch(`${baseUrl}/embeddings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({ model, input: text }),
+      })
+      if (!res.ok) throw new Error(`Embedding API error: ${res.status} ${await res.text()}`)
+      const json = await res.json() as { data: { embedding: number[] }[] }
+      return json.data[0].embedding
+    },
+  }
+}
+
+function makeOllamaProvider(baseUrl: string, model: string): EmbeddingProvider {
+  return {
+    async embed(text: string): Promise<number[]> {
+      const res = await fetch(`${baseUrl}/api/embeddings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, prompt: text }),
+      })
+      if (!res.ok) throw new Error(`Ollama error: ${res.status} ${await res.text()}`)
+      const json = await res.json() as { embedding: number[] }
+      return json.embedding
+    },
+  }
+}
+
+function resolveEmbeddingProvider(): EmbeddingProvider | undefined {
+  const openrouterKey = process.env.MEMLA_OPENROUTER_KEY
+  const openaiKey = process.env.MEMLA_OPENAI_KEY
+  const ollamaUrl = process.env.MEMLA_OLLAMA
+
+  if (openrouterKey) {
+    const model = process.env.MEMLA_EMBED_MODEL ?? 'openai/text-embedding-3-small'
+    return makeOpenAICompatibleProvider('https://openrouter.ai/api/v1', openrouterKey, model)
+  }
+  if (openaiKey) {
+    const model = process.env.MEMLA_EMBED_MODEL ?? 'text-embedding-3-small'
+    return makeOpenAICompatibleProvider('https://api.openai.com/v1', openaiKey, model)
+  }
+  if (ollamaUrl) {
+    const model = process.env.MEMLA_EMBED_MODEL ?? 'nomic-embed-text'
+    return makeOllamaProvider(ollamaUrl, model)
+  }
+  return undefined
 }
 
 // ── DataStore ─────────────────────────────────────────────────────────────────
 
-const store = new DataStore(dbPath, namespace, namespace, ollamaProvider)
+const store = new DataStore(dbPath, namespace, namespace, resolveEmbeddingProvider())
 
 // ── Tool definition ───────────────────────────────────────────────────────────
 
@@ -134,7 +180,7 @@ Actions:
       access: { type: 'string', enum: ['read', 'write', 'none'], description: 'Access level (grant)' },
       query: { type: 'string', description: 'SELECT query (sql)' },
       column: { type: 'string', description: 'Column to embed or search (default: "content")' },
-      text: { type: 'string', description: 'Text to embed (embed_row — if omitted, reads from column)' },
+      text: { type: 'string', description: 'Text to embed (embed_row — if omitted, reads from column) or search query (search)' },
       min_score: { type: 'number', description: 'Minimum similarity score 0-1 (search, default 0)' },
       from_table: { type: 'string', description: 'Source table (relate)' },
       from_id: { type: 'number', description: 'Source row id (relate)' },
@@ -191,7 +237,7 @@ memla({ action: "upsert", table: "projects", data: { name: "loocl", status: "act
 memla({ action: "relate", from_table: "projects", from_id: 1, to_table: "people", to_id: 5, label: "owned_by" })
 
 // Semantic search
-memla({ action: "search", table: "decisions", query: "auth approach", limit: 5 })
+memla({ action: "search", table: "decisions", text: "auth approach", limit: 5 })
 \`\`\`
 
 ## Namespace

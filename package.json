@@ -1,6 +1,6 @@
 {
   "name": "memla",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Agent-managed SQLite memory layer with vector search and graph relations",
   "type": "module",
   "main": "./dist/index.js",

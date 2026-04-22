@@ -20,15 +20,15 @@ It gives your agent a local SQLite database it fully controls: create tables on 
 Agent (Claude, Cursor, any MCP client)
         │
         ▼
-   memla MCP tool  ←→  SQLite (.memla/memla.db)
+   memla MCP tool  ←→  SQLite (~/.memla/memla.db)
         │
-   optional daemon  →  background embedding enrichment (Ollama)
+   optional daemon  →  background embedding enrichment
 ```
 
-- **MCP server** (`memla-mcp`) — stdio transport, one unified tool with 20+ actions
+- **MCP server** (`memla`) — stdio transport, one unified tool with 20+ actions
 - **DataStore** — typed SQLite wrapper with namespacing, access control, vector embeddings, and graph edges
 - **Daemon** (`memla-daemon`) — background process that auto-embeds new rows on a schedule
-- **Embeddings** — via Ollama (local, default model: `nomic-embed-text`)
+- **Embeddings** — OpenRouter, OpenAI, or Ollama (local)
 
 ## Features
 
@@ -37,7 +37,7 @@ Agent (Claude, Cursor, any MCP client)
 | Dynamic schema | Create any tables at runtime |
 | CRUD | insert, upsert, update, delete, list, get, count |
 | Raw SQL | Run complex SELECT queries (JOINs, aggregations) |
-| Vector search | Semantic similarity via Ollama embeddings |
+| Vector search | Semantic similarity search via embeddings |
 | Graph relations | Directed labeled edges between any rows |
 | Namespaces | Each agent has its own namespace, tables can be shared via `grant` |
 | Auto-embed | Daemon enriches new rows in background |
@@ -61,7 +61,8 @@ npm install -g memla
       "command": "memla",
       "args": [],
       "env": {
-        "MEMLA_NAMESPACE": "claude"
+        "MEMLA_NAMESPACE": "claude",
+        "MEMLA_OPENROUTER_KEY": "your-openrouter-key"
       }
     }
   }
@@ -77,22 +78,36 @@ npm install -g memla
       "command": "memla",
       "args": [],
       "env": {
-        "MEMLA_NAMESPACE": "claude-code"
+        "MEMLA_NAMESPACE": "claude-code",
+        "MEMLA_OPENROUTER_KEY": "your-openrouter-key"
       }
     }
   }
 }
 ```
 
-That's it. Your agent now has persistent memory.
+That's it. Your agent now has persistent memory with semantic search.
 
-### 3. Optional: background embedding daemon
+### 3. Embedding providers
 
-To enable semantic search, run the daemon alongside your agent:
+Vector search requires an embedding provider. Set one of:
+
+| Provider | Env var | Default model | Cost |
+|---|---|---|---|
+| OpenRouter (recommended) | `MEMLA_OPENROUTER_KEY` | `openai/text-embedding-3-small` | $0.02/1M tokens |
+| OpenAI | `MEMLA_OPENAI_KEY` | `text-embedding-3-small` | $0.02/1M tokens |
+| Ollama (local) | `MEMLA_OLLAMA=http://localhost:11434` | `nomic-embed-text` | free |
+
+Override the model with `MEMLA_EMBED_MODEL`.
+
+CRUD operations (insert, list, get, etc.) work without any embedding provider. Semantic search requires one.
+
+### 4. Optional: background embedding daemon
+
+To auto-embed new rows as they're inserted, run the daemon alongside your agent:
 
 ```bash
-# Requires Ollama running locally
-memla-daemon
+MEMLA_OPENROUTER_KEY=your-key memla-daemon
 ```
 
 Then configure which columns to auto-embed:
@@ -168,8 +183,10 @@ memla({ action: "sql", query: "SELECT p.name, count(t.id) as tasks FROM projects
 |---|---|---|
 | `MEMLA_DB` | `~/.memla/memla.db` | Path to SQLite file |
 | `MEMLA_NAMESPACE` | `memla` | Agent namespace |
-| `MEMLA_OLLAMA` | `http://localhost:11434` | Ollama base URL |
-| `MEMLA_EMBED_MODEL` | `nomic-embed-text` | Embedding model |
+| `MEMLA_OPENROUTER_KEY` | — | OpenRouter API key (for embeddings) |
+| `MEMLA_OPENAI_KEY` | — | OpenAI API key (for embeddings) |
+| `MEMLA_OLLAMA` | — | Ollama base URL (e.g. `http://localhost:11434`) |
+| `MEMLA_EMBED_MODEL` | provider default | Override embedding model |
 | `MEMLA_INTERVAL_H` | `24` | Daemon enrichment interval (hours) |
 
 CLI flags override env vars: `--db`, `--namespace`, `--interval-hours`.
@@ -201,8 +218,12 @@ npm run build
 ## Requirements
 
 - Node.js 18+
-- [Ollama](https://ollama.ai) (optional, for semantic search)
-  - Pull the embedding model: `ollama pull nomic-embed-text`
+- Embedding provider (optional, for semantic search): OpenRouter / OpenAI API key, or local Ollama
+
+## Migrating from 0.1.0
+
+- Embeddings are now provider-agnostic; `MEMLA_OLLAMA` no longer defaults to `http://localhost:11434` — set it explicitly if you use Ollama, or switch to `MEMLA_OPENROUTER_KEY` / `MEMLA_OPENAI_KEY`.
+- `search` now reads the query from `text` (not `query`); `query` is reserved for the raw `sql` action.
 
 ## License
 

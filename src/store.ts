@@ -585,7 +585,7 @@ export class DataStore {
 
   async embedRow(args: Record<string, unknown>): Promise<string> {
     if (!this.embeddingProvider) {
-      return 'Error: embed_row requires an embedding provider (Ollama must be running).'
+      return 'Error: embed_row requires an embedding provider. Set MEMLA_OPENROUTER_KEY, MEMLA_OPENAI_KEY, or MEMLA_OLLAMA.'
     }
 
     const table = this.requiredString(args.table, 'table')
@@ -618,11 +618,11 @@ export class DataStore {
 
   async search(args: Record<string, unknown>): Promise<string> {
     if (!this.embeddingProvider) {
-      return 'Error: search requires an embedding provider (Ollama must be running).'
+      return 'Error: search requires an embedding provider. Set MEMLA_OPENROUTER_KEY, MEMLA_OPENAI_KEY, or MEMLA_OLLAMA.'
     }
 
     const table = this.requiredString(args.table, 'table')
-    const query = this.requiredString(args.query, 'query')
+    const query = this.requiredString(args.text, 'text')
     const column = typeof args.column === 'string' ? args.column : 'content'
     const rawLimit = typeof args.limit === 'number' ? Math.floor(args.limit) : 5
     const limit = Math.max(1, Math.min(20, rawLimit))
